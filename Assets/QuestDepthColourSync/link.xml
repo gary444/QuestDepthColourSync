@@ -1,0 +1,8 @@
+<linker>
+  <!-- XrClock looks this method up by reflection; keep it if code stripping is raised above Minimal. -->
+  <assembly fullname="Oculus.VR">
+    <type fullname="OVRPlugin">
+      <method name="GetTimeInSeconds" />
+    </type>
+  </assembly>
+</linker>
