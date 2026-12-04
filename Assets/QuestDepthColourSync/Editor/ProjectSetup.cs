@@ -31,7 +31,13 @@ namespace QuestDepthColourSync.Editor
         const string k_MaterialsDir = k_Root + "/Materials";
         public const string Scene1Path = k_ScenesDir + "/1_PassthroughOcclusion.unity";
         public const string Scene2Path = k_ScenesDir + "/2_PassthroughDepthTimestamps.unity";
+        public const string Scene3Path = k_ScenesDir + "/3_CameraImageOverlay.unity";
+        public const string Scene4Path = k_ScenesDir + "/4_CameraImageInCutout.unity";
         const string k_MaterialPath = k_MaterialsDir + "/OcclusionCube.mat";
+        const string k_ProjectorMaterialPath = k_MaterialsDir + "/PcaProjector.mat";
+        const string k_ProjectorShaderName = "QuestDepthColourSync/PcaProjector";
+        const string k_CutoutFillMaterialPath = k_MaterialsDir + "/PcaCutoutFill.mat";
+        const string k_CutoutFillShaderName = "QuestDepthColourSync/PcaCutoutFill";
 
         const string k_ApplicationId = "com.questdepthcoloursync.app";
         const string k_ProductName = "QuestDepthColourSync";
@@ -54,6 +60,7 @@ namespace QuestDepthColourSync.Editor
             ("MetaOpenXR-OpenXRLifeCycle", true),
             ("com.unity.openxr.feature.metaquest", false),                   // both Meta samples leave this off
             ("com.unity.openxr.feature.arfoundation-meta-camera", false),    // the Passthrough Camera API owns the cameras
+            (DepthTimestampHookFeature.FeatureId, true),                     // reads depth image timestamps (this project)
         };
 
         // ---------------------------------------------------------------- menu
@@ -63,7 +70,7 @@ namespace QuestDepthColourSync.Editor
         {
             ConfigureProject();
             CreateScenes();
-            Debug.Log("[QuestDepthColourSync] Full setup finished. Next: Meta > Tools > Project Setup Tool > Fix All, then build.");
+            Debug.Log("[QuestDepthColourSync] Full setup finished. Next: Window > Meta > Tools > Project Setup Tool > Fix All, then build.");
         }
 
         [MenuItem(k_Menu + "1. Configure project", priority = 20)]
@@ -86,13 +93,17 @@ namespace QuestDepthColourSync.Editor
             EnsureFolder(k_MaterialsDir);
             var material = GetOrCreateOcclusionMaterial();
 
-            CreateScene(Scene1Path, material, withTimestamps: false);
-            CreateScene(Scene2Path, material, withTimestamps: true);
+            CreateScene(Scene1Path, material, withTimestamps: false, withOverlay: false);
+            CreateScene(Scene2Path, material, withTimestamps: true, withOverlay: false);
+            CreateScene(Scene3Path, material, withTimestamps: true, withOverlay: true);
+            CreateScene(Scene4Path, material, withTimestamps: false, withOverlay: false, withCutoutFill: true);
 
             EditorBuildSettings.scenes = new[]
             {
                 new EditorBuildSettingsScene(Scene1Path, true),
-                new EditorBuildSettingsScene(Scene2Path, true)
+                new EditorBuildSettingsScene(Scene2Path, true),
+                new EditorBuildSettingsScene(Scene3Path, true),
+                new EditorBuildSettingsScene(Scene4Path, true)
             };
 
             EditorSceneManager.OpenScene(Scene1Path);
@@ -104,6 +115,12 @@ namespace QuestDepthColourSync.Editor
 
         [MenuItem(k_Menu + "Build and Run scene 2 (timestamps)", priority = 41)]
         static void BuildScene2() => BuildAndRun(Scene2Path, ".timestamps", "QDCS Timestamps", "QDCS_Timestamps.apk");
+
+        [MenuItem(k_Menu + "Build and Run scene 3 (camera image overlay)", priority = 42)]
+        static void BuildScene3() => BuildAndRun(Scene3Path, ".overlay", "QDCS Camera Overlay", "QDCS_CameraOverlay.apk");
+
+        [MenuItem(k_Menu + "Build and Run scene 4 (camera image in cutout)", priority = 43)]
+        static void BuildScene4() => BuildAndRun(Scene4Path, ".cutout", "QDCS Camera Cutout", "QDCS_CameraCutout.apk");
 
         // ---------------------------------------------------------------- project settings
 
@@ -216,7 +233,7 @@ namespace QuestDepthColourSync.Editor
             var config = FindOrCreateOvrProjectConfig();
             if (config == null)
             {
-                Debug.LogWarning("[QuestDepthColourSync] OVRProjectConfig not found; set passthrough and scene support with Meta's Project Setup Tool.");
+                Debug.LogWarning("[QuestDepthColourSync] OVRProjectConfig not found; set passthrough and scene support with Window > Meta > Tools > Project Setup Tool.");
                 return;
             }
 
@@ -251,12 +268,9 @@ namespace QuestDepthColourSync.Editor
             if (File.Exists(manifestPath))
                 return;
 
-            // Meta's own generator writes the Quest-specific manifest entries (VR intent category, supported devices).
-            const string menuItem = "Meta/Tools/Create store-compatible AndroidManifest.xml";
-            if (EditorApplication.ExecuteMenuItem(menuItem))
-                Debug.Log($"[QuestDepthColourSync] Ran '{menuItem}'.");
-            else
-                Debug.LogWarning($"[QuestDepthColourSync] Menu item '{menuItem}' not found. Create the manifest with Meta's Project Setup Tool.");
+            // Meta's tooling writes the Quest-specific manifest entries (VR intent category, supported devices).
+            Debug.LogWarning("[QuestDepthColourSync] No Assets/Plugins/Android/AndroidManifest.xml yet. Create it with " +
+                             "Window > Meta > Tools > Project Setup Tool > Fix All (or Window > Meta > Tools > Android Manifest Tool).");
         }
 
         // ---------------------------------------------------------------- scenes
@@ -286,7 +300,7 @@ namespace QuestDepthColourSync.Editor
             return material;
         }
 
-        static void CreateScene(string path, Material cubeMaterial, bool withTimestamps)
+        static void CreateScene(string path, Material cubeMaterial, bool withTimestamps, bool withOverlay, bool withCutoutFill = false)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -294,7 +308,8 @@ namespace QuestDepthColourSync.Editor
             light.type = LightType.Directional;
             light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
 
-            var cameraPermissionRequestedByOvrManager = CreateCameraRig(scene, requestCameraPermission: withTimestamps);
+            var needsCamera = withTimestamps || withCutoutFill;
+            var cameraPermissionRequestedByOvrManager = CreateCameraRig(scene, requestCameraPermission: needsCamera, out var rig);
 
             // Depth API: makes the environment depth texture available to the occlusion shaders.
             // Defaults: soft occlusion, hands NOT removed from depth (so your hand occludes the cube).
@@ -308,19 +323,27 @@ namespace QuestDepthColourSync.Editor
             cube.GetComponent<Renderer>().sharedMaterial = cubeMaterial;
 
             if (withTimestamps)
-                CreateTimestampObjects(addPermissionFallback: !cameraPermissionRequestedByOvrManager);
+            {
+                var leftCamera = CreateTimestampObjects(addPermissionFallback: !cameraPermissionRequestedByOvrManager);
+                if (withOverlay)
+                    CreateOverlayObjects(leftCamera, FindCenterEye(rig));
+            }
+
+            if (withCutoutFill)
+                CreateCutoutFillObjects(cube.GetComponent<Renderer>(), cubeMaterial, FindCenterEye(rig),
+                    addPermissionFallback: !cameraPermissionRequestedByOvrManager);
 
             EditorSceneManager.SaveScene(scene, path);
         }
 
         /// <returns>True if OVRManager will request the headset camera permission on startup.</returns>
-        static bool CreateCameraRig(Scene scene, bool requestCameraPermission)
+        static bool CreateCameraRig(Scene scene, bool requestCameraPermission, out GameObject rig)
         {
             var prefab = LoadOvrCameraRigPrefab();
             if (prefab == null)
                 throw new InvalidOperationException("OVRCameraRig prefab not found. Is com.meta.xr.sdk.core installed?");
 
-            var rig = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
+            rig = (GameObject)PrefabUtility.InstantiatePrefab(prefab, scene);
             rig.name = "OVRCameraRig";
 
             var manager = rig.GetComponentInChildren<OVRManager>(true);
@@ -344,8 +367,7 @@ namespace QuestDepthColourSync.Editor
             SetSerialized(passthrough, "projectionSurfaceType", p => p.intValue = 0); // Reconstructed
             SetSerialized(passthrough, "overlayType", p => p.intValue = 1);           // Underlay
 
-            var cameras = rig.GetComponentsInChildren<Camera>(true);
-            var centerEye = cameras.FirstOrDefault(c => c.name == "CenterEyeAnchor") ?? cameras.FirstOrDefault();
+            var centerEye = FindCenterEye(rig);
             if (centerEye != null)
             {
                 centerEye.clearFlags = CameraClearFlags.SolidColor;
@@ -353,6 +375,12 @@ namespace QuestDepthColourSync.Editor
             }
 
             return requestCameraPermission && cameraPermissionHandled;
+        }
+
+        static Camera FindCenterEye(GameObject rig)
+        {
+            var cameras = rig.GetComponentsInChildren<Camera>(true);
+            return cameras.FirstOrDefault(c => c.name == "CenterEyeAnchor") ?? cameras.FirstOrDefault();
         }
 
         static GameObject LoadOvrCameraRigPrefab()
@@ -368,7 +396,8 @@ namespace QuestDepthColourSync.Editor
             return path == null ? null : AssetDatabase.LoadAssetAtPath<GameObject>(path);
         }
 
-        static void CreateTimestampObjects(bool addPermissionFallback)
+        /// <returns>The left PassthroughCameraAccess.</returns>
+        static Meta.XR.PassthroughCameraAccess CreateTimestampObjects(bool addPermissionFallback)
         {
             var cameraGo = new GameObject("PassthroughCameraAccess (Left)");
             var cameraAccess = cameraGo.AddComponent<Meta.XR.PassthroughCameraAccess>();
@@ -404,6 +433,108 @@ namespace QuestDepthColourSync.Editor
 
             canvasGo.AddComponent<TimestampPanel>()
                 .Configure(passthroughSource, depthSource, passthroughText, depthText, differenceText, statusText);
+            return cameraAccess;
+        }
+
+        static void CreateOverlayObjects(Meta.XR.PassthroughCameraAccess leftCamera, Camera centerEye)
+        {
+            // Right camera: only switched on when the overlay uses one camera per eye (B button).
+            var rightGo = new GameObject("PassthroughCameraAccess (Right)");
+            var rightCamera = rightGo.AddComponent<Meta.XR.PassthroughCameraAccess>();
+            rightCamera.CameraPosition = Meta.XR.PassthroughCameraAccess.CameraPositionType.Right;
+            rightCamera.enabled = false;
+
+            // Surface the camera image is projected onto; PcaOverlay keeps it in front of the head.
+            var surface = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            surface.name = "CameraImageSurface";
+            UnityEngine.Object.DestroyImmediate(surface.GetComponent<Collider>());
+            var surfaceRenderer = surface.GetComponent<MeshRenderer>();
+            surfaceRenderer.sharedMaterial = GetOrCreateProjectorMaterial();
+            surfaceRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            surfaceRenderer.receiveShadows = false;
+
+            // Status and controls panel to the left of the cube.
+            var canvasGo = new GameObject("OverlayCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+            canvasGo.GetComponent<Canvas>().renderMode = UnityEngine.RenderMode.WorldSpace;
+            canvasGo.GetComponent<CanvasScaler>().dynamicPixelsPerUnit = 4f;
+            var canvasRect = (RectTransform)canvasGo.transform;
+            canvasRect.sizeDelta = new Vector2(640f, 200f);
+            canvasRect.localScale = Vector3.one * 0.0008f;
+            canvasRect.position = new Vector3(-0.42f, -0.05f, 0.75f);
+            canvasRect.rotation = Quaternion.LookRotation(canvasRect.position - Vector3.zero, Vector3.up);
+
+            var background = new GameObject("Background", typeof(RectTransform), typeof(Image));
+            background.transform.SetParent(canvasGo.transform, false);
+            Stretch((RectTransform)background.transform, 0f, 1f);
+            background.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.75f);
+            var statusText = CreateText(canvasGo.transform, "OverlayStatus", 0.03f, 0.97f, 16);
+
+            var overlay = new GameObject("CameraImageOverlay").AddComponent<PcaOverlay>();
+            overlay.Configure(leftCamera, rightCamera, centerEye != null ? centerEye.transform : null, surfaceRenderer, statusText);
+        }
+
+        static Material GetOrCreateProjectorMaterial() => GetOrCreateMaterial(k_ProjectorMaterialPath, k_ProjectorShaderName);
+
+        static Material GetOrCreateMaterial(string path, string shaderName)
+        {
+            var shader = Shader.Find(shaderName);
+            if (shader == null)
+            {
+                Debug.LogError($"[QuestDepthColourSync] Shader '{shaderName}' not found; check the Console for shader errors.");
+                return null;
+            }
+
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(shader);
+                AssetDatabase.CreateAsset(material, path);
+            }
+            else
+            {
+                material.shader = shader;
+            }
+
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        static void CreateCutoutFillObjects(Renderer cubeRenderer, Material cubeMaterial, Camera centerEye, bool addPermissionFallback)
+        {
+            // Second material on the cube: runs after the occlusion shader and fills the cutout with the camera image.
+            cubeRenderer.sharedMaterials = new[] { cubeMaterial, GetOrCreateMaterial(k_CutoutFillMaterialPath, k_CutoutFillShaderName) };
+
+            var leftGo = new GameObject("PassthroughCameraAccess (Left)");
+            var leftCamera = leftGo.AddComponent<Meta.XR.PassthroughCameraAccess>();
+            leftCamera.CameraPosition = Meta.XR.PassthroughCameraAccess.CameraPositionType.Left;
+
+            // Right camera: only switched on when using one camera per eye (B button).
+            var rightGo = new GameObject("PassthroughCameraAccess (Right)");
+            var rightCamera = rightGo.AddComponent<Meta.XR.PassthroughCameraAccess>();
+            rightCamera.CameraPosition = Meta.XR.PassthroughCameraAccess.CameraPositionType.Right;
+            rightCamera.enabled = false;
+
+            if (addPermissionFallback)
+                leftGo.AddComponent<PermissionRequester>();
+
+            // Status and controls panel to the left of the cube.
+            var canvasGo = new GameObject("CutoutFillCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler));
+            canvasGo.GetComponent<Canvas>().renderMode = UnityEngine.RenderMode.WorldSpace;
+            canvasGo.GetComponent<CanvasScaler>().dynamicPixelsPerUnit = 4f;
+            var canvasRect = (RectTransform)canvasGo.transform;
+            canvasRect.sizeDelta = new Vector2(640f, 200f);
+            canvasRect.localScale = Vector3.one * 0.0008f;
+            canvasRect.position = new Vector3(-0.42f, -0.05f, 0.75f);
+            canvasRect.rotation = Quaternion.LookRotation(canvasRect.position - Vector3.zero, Vector3.up);
+
+            var background = new GameObject("Background", typeof(RectTransform), typeof(Image));
+            background.transform.SetParent(canvasGo.transform, false);
+            Stretch((RectTransform)background.transform, 0f, 1f);
+            background.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.75f);
+            var statusText = CreateText(canvasGo.transform, "CutoutFillStatus", 0.03f, 0.97f, 16);
+
+            new GameObject("CameraImageInCutout").AddComponent<PcaCutoutFill>()
+                .Configure(leftCamera, rightCamera, centerEye != null ? centerEye.transform : null, cubeRenderer, statusText);
         }
 
         static Text CreateText(Transform parent, string name, float anchorMinY, float anchorMaxY, int fontSize)

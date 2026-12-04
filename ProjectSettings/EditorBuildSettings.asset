@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1045 &1
+EditorBuildSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Scenes:
+  - enabled: 1
+    path: Assets/QuestDepthColourSync/Scenes/1_PassthroughOcclusion.unity
+    guid: 5956502c476671f47bd81554d43f5ef9
+  - enabled: 1
+    path: Assets/QuestDepthColourSync/Scenes/2_PassthroughDepthTimestamps.unity
+    guid: 6b2365ab803ce064b8d62b066b9267a4
+  - enabled: 1
+    path: Assets/QuestDepthColourSync/Scenes/3_CameraImageOverlay.unity
+    guid: 71865cef67d6526448691fa50c5555a3
+  - enabled: 1
+    path: Assets/QuestDepthColourSync/Scenes/4_CameraImageInCutout.unity
+    guid: eea85a5e0a09cf44a82e30d17aac9b84
+  m_configObjects:
+    com.unity.xr.arfoundation.simulation_settings: {fileID: 11400000, guid: 8b32ee4cdecc329488c264da3afa7ff5, type: 2}
+    com.unity.xr.management.loader_settings: {fileID: 11400000, guid: 4d1a8676711665e46a470a41c0aae8a5, type: 2}
+    com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 4a6bac98d90d0d84c9262b45e85d4fea, type: 2}
+  m_UseUCBPForAssetBundles: 0

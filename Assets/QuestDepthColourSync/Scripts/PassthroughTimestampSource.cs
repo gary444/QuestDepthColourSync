@@ -34,6 +34,19 @@ namespace QuestDepthColourSync
         /// </summary>
         public bool LooksLikeXrTime => HasValue && Timestamp.Year < 2000;
 
+        /// <summary>Reads the latest camera image timestamp right now (used to pair it with a depth image).</summary>
+        public bool TryGetCurrent(out DateTime timestamp)
+        {
+            if (m_CameraAccess != null && m_CameraAccess.IsPlaying)
+            {
+                timestamp = m_CameraAccess.Timestamp;
+                return true;
+            }
+
+            timestamp = default;
+            return false;
+        }
+
         void LateUpdate()
         {
             if (m_CameraAccess == null)
