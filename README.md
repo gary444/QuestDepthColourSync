@@ -76,28 +76,43 @@ How to read it:
 
 The system passthrough stays as in scene 1. Only where your hand (or anything else) occludes the cube does the hole show the camera image. Your hand inside the cube's outline then comes from the camera, and outside it from the system passthrough, so you can compare them across the cube's edge.
 
-How: the cube has a second material, `PcaCutoutFill`, that runs after Meta's occlusion shader on the same geometry. The occlusion shader writes premultiplied colour with alpha = how visible the cube is (0 where occluded). The second pass blends the camera image *under* that (`Blend OneMinusDstAlpha One`), the way the compositor puts passthrough under an app, so it only appears where the cube was occluded. The camera image is projected as in scene 3: each eye's ray through a pixel meets a plane at an adjustable distance in front of your head, and that point is projected into the camera image.
+How: the cube has a second material, `PcaCutoutFill`, that runs after Meta's occlusion shader on the same geometry. The occlusion shader writes premultiplied colour with alpha = how visible the cube is (0 where occluded). The second pass blends the camera image *under* that (`Blend OneMinusDstAlpha One`), the way the compositor puts passthrough under an app, so it only appears where the cube was occluded.
+
+Projection (right trigger to switch):
+- **Depth, per pixel (default).** The pixel's point on the cube is projected into the environment depth image with the same matrix Meta's occlusion shader uses, so it reads the same depth texel that decided the cutout. The real surface lies on the depth camera's ray through that point, at the depth read there. That world point is then projected into the camera image. This lines up at every distance, and also shows the right background in the soft edge of the cutout. Depth is point-sampled, so the low depth resolution shows as small steps at the hand's edge. Pixels without valid depth (outside the depth image) show the system passthrough.
+- **Plane.** As in scene 3: each eye's ray through a pixel meets a plane at an adjustable distance in front of your head, and that point is projected into the camera image. Exact only at the plane's distance.
+
+The depth image comes from the depth frame's own head pose, so with fast head movement the fill shares the occlusion cutout's head-motion error: it matches the cutout, not necessarily your current view.
 
 | Control | Effect |
 |---|---|
 | A | **World-locked** (capture pose, default) ↔ **head-locked** (current pose) |
 | B | One camera for both eyes ↔ left camera for the left eye, right camera for the right eye |
 | X | Fill on ↔ off (cutout shows the system passthrough, as in scene 1) |
-| Y | Colour ↔ greyscale (makes the camera image easy to tell apart) |
+| Y | Colour → greyscale → distance bands (10 cm bands of the reprojected point's distance from your eye; on your hand they should follow its surface, to check the depth reconstruction) |
+| Right trigger | Projection: **depth, per pixel** (default) ↔ **plane** |
 | Left stick click | Flip the camera image vertically |
 | Right stick click | Colour conversion Rec.709 → app gamut on ↔ off (see below) |
-| Right stick up/down | Plane distance (default 0.5 m): set it to your hand's distance |
+| Right stick up/down | Plane distance (default 0.5 m), plane projection only: set it to your hand's distance |
+| Left trigger | Lens distortion: **off** (pinhole, as MRUK; default) → **manual** → **device** (Camera2 `LENS_DISTORTION`) |
+| Left stick up/down, left/right | Manual mode: k1, k2 (both cameras; slow near the centre of the stick, faster at full deflection) |
+| Right grip | Reset k1, k2 to 0 |
+| Left grip | Camera metadata panel ↔ controls panel |
+
+Lens distortion: MRUK projects into the camera image with a pure pinhole model (focal length, principal point, crop). If the camera images still contain lens distortion, the fill drifts away from the cutout towards the edges of the view, even with everything still. The fill shader can add a Brown–Conrady model (k1, k2, k3, p1, p2, in OpenCV / Android order, for normalised coordinates with y down) in the projection step. It is the forward model, ideal → distorted, which is what a backward lookup needs, so nothing has to be inverted. Manual mode is for testing the explanation by eye: adjust k1 (then k2) until the fill lines up with the system passthrough near the edges. The values it finds also absorb other errors, such as a wrong focal length, so treat them as a diagnosis, not a calibration; a ChArUco calibration of recorded camera frames is the reliable way.
+
+Camera metadata panel: for each camera Camera2 lists, it shows `LENS_DISTORTION` (and the old `LENS_RADIAL_DISTORTION`), `LENS_INTRINSIC_CALIBRATION`, the pre-correction vs. active pixel arrays, the available distortion-correction modes, the lens pose and Meta's position tag (0 left, 1 right), next to MRUK's intrinsics and the stream and texture sizes. If the pre-correction array differs from the active array, or modes other than 0 (off) are listed, the camera pipeline corrects distortion itself. The same text is written to the log once (`adb logcat -s Unity`).
 
 Colour: camera images use Rec.709/sRGB primaries, but OVRManager declares the app's colours as P3 by default, and the compositor converts them to the display on that basis. Unconverted, the camera image is shown over-saturated. The fill shader therefore converts the (linear) camera colours with a 3×3 matrix to the gamut OVRManager reports at runtime (P3 or Rec.2020; computed from the primaries). The brightness curve needs no correction: MRUK's camera texture is sRGB, so sampling returns linear values. Remaining differences in exposure, white balance or tone are likely due to the camera's own image processing, which differs from the system passthrough's.
 
-World-locked is the default because it matches how depth is handled: the depth image is also placed with its capture pose. The image only lines up exactly at the plane's distance, because the camera isn't at your eye.
+World-locked is the default because it matches how depth is handled: the depth image is also placed with its capture pose. With depth projection this is the consistent combination: depth and camera image are captured within about 1 ms, so both describe the same moment. With plane projection the image only lines up exactly at the plane's distance, because the camera isn't at your eye.
 
 The `Unused` folder in the project root holds an earlier version of scene 4 that built a mesh from the depth image. It didn't work, and its shader doesn't compile for Quest. It sits outside `Assets`, so Unity ignores it; delete it if you don't need it.
 
 ## Files
 
-- `Assets/QuestDepthColourSync/Scripts/`: runtime (`DepthTimestampHookFeature`, `DepthTimestampSource`, `PassthroughTimestampSource`, `TimestampPanel`, `PcaOverlay`, `PcaCutoutFill`, `PcaProjection`, `XrClock`, `PermissionRequester`)
+- `Assets/QuestDepthColourSync/Scripts/`: runtime (`DepthTimestampHookFeature`, `DepthTimestampSource`, `PassthroughTimestampSource`, `TimestampPanel`, `PcaOverlay`, `PcaCutoutFill`, `PcaProjection`, `CameraCharacteristicsReader`, `XrClock`, `PermissionRequester`)
 - `Assets/QuestDepthColourSync/Shaders/PcaProjector.shader`: scene 3; projects the camera image (same maths as MRUK's `WorldToViewportPoint`), in greyscale bands
-- `Assets/QuestDepthColourSync/Shaders/PcaCutoutFill.shader`: scene 4; fills the cube's occlusion cutout with the projected camera image
+- `Assets/QuestDepthColourSync/Shaders/PcaCutoutFill.shader`: scene 4; fills the cube's occlusion cutout with the camera image, reprojected per pixel through the environment depth image (or a plane)
 - `Assets/QuestDepthColourSync/Editor/ProjectSetup.cs`: menu, project configuration, scene generation, builds
 - `Assets/QuestDepthColourSync/Editor/AndroidManifestPermissions.cs`: makes sure `HEADSET_CAMERA` and `USE_SCENE` are in the built manifest

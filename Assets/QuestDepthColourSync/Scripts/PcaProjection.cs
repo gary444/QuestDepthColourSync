@@ -12,6 +12,8 @@ namespace QuestDepthColourSync
         static readonly int[] k_WorldToCamera = { Shader.PropertyToID("_PcaWorldToCamL"), Shader.PropertyToID("_PcaWorldToCamR") };
         static readonly int[] k_Intrinsics = { Shader.PropertyToID("_PcaIntrinsicsL"), Shader.PropertyToID("_PcaIntrinsicsR") };
         static readonly int[] k_Crop = { Shader.PropertyToID("_PcaCropL"), Shader.PropertyToID("_PcaCropR") };
+        static readonly int[] k_Radial = { Shader.PropertyToID("_PcaRadialL"), Shader.PropertyToID("_PcaRadialR") };
+        static readonly int[] k_Tangential = { Shader.PropertyToID("_PcaTangentialL"), Shader.PropertyToID("_PcaTangentialR") };
         static readonly int k_HasLeft = Shader.PropertyToID("_PcaHasL");
         static readonly int k_UseRight = Shader.PropertyToID("_PcaUseRight");
         static readonly int k_FlipV = Shader.PropertyToID("_PcaFlipV");
@@ -53,6 +55,18 @@ namespace QuestDepthColourSync
             material.SetVector(k_Intrinsics[slot], new Vector4(intrinsics.FocalLength.x, intrinsics.FocalLength.y, principalPoint.x, principalPoint.y));
             material.SetVector(k_Crop[slot], new Vector4(crop.x, crop.y, crop.width, crop.height));
             return true;
+        }
+
+        /// <summary>
+        /// Lens distortion for one camera slot (0 = "L", 1 = "R"), Brown-Conrady model in OpenCV / Android
+        /// LENS_DISTORTION order: k1, k2, k3 (radial), p1, p2 (tangential), for normalised image coordinates with
+        /// y pointing down (the calibration convention). All zeros = pinhole (no distortion).
+        /// Only the PcaCutoutFill shader uses these.
+        /// </summary>
+        public static void SetDistortion(Material material, int slot, float k1, float k2, float k3, float p1, float p2)
+        {
+            material.SetVector(k_Radial[slot], new Vector4(k1, k2, k3, 0f));
+            material.SetVector(k_Tangential[slot], new Vector4(p1, p2, 0f, 0f));
         }
 
         /// <summary>Which cameras the shader should use: left for both eyes, or left/right per eye.</summary>
